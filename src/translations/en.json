@@ -514,7 +514,7 @@
       "company": "Company",
       "deliveryInfo": "Delivery information",
       "deliveryDescription": "Delivery is done by cargo service throughout Macedonia.",
-      "deliveryPrice": "Delivery price: 150 den for orders up to 3,000 den. Free delivery for orders over 3,000 den.",
+      "deliveryPrice": "Delivery price: 200 den for orders up to 3,000 den. Free delivery for orders over 3,000 den.",
       "paymentMethod": "Payment: Payment is made upon receipt of the order.",
       "confirmOrder": "CONFIRM ORDER",
       "paymentOnDelivery": "Payment on delivery",

@@ -6,13 +6,11 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-// Suppress WooCommerce translation warning by ensuring proper load order
-add_action('plugins_loaded', function() {
-    // Ensure WooCommerce is loaded before we use it
-    if (class_exists('WooCommerce')) {
-        // WooCommerce is ready
-    }
-}, 5);
+// Suppress deprecated theme warnings for our hybrid setup
+add_action('init', function() {
+    // Remove the deprecated theme warning for our hybrid Next.js/WordPress setup
+    remove_action('wp_head', '_wp_render_title_tag', 1);
+});
 
 // Ensure theme support is properly declared
 add_action('after_setup_theme', function() {
@@ -27,41 +25,57 @@ add_action('after_setup_theme', function() {
     }
 });
 
+// Handle 404 errors more gracefully to prevent theme loading issues
+add_action('template_redirect', function() {
+    if (is_404()) {
+        $request_uri = $_SERVER['REQUEST_URI'] ?? '';
+        $path = parse_url($request_uri, PHP_URL_PATH);
+        $path = rtrim($path, '/');
+        
+        // Check if this might be a Next.js route
+        $nextjs_routes = ['/products', '/dealer', '/cart', '/checkout', '/about', '/contact', '/blog'];
+        
+        foreach ($nextjs_routes as $route) {
+            if ($path === $route || strpos($path, $route . '/') === 0) {
+                // This looks like a Next.js route, serve the app
+                $index_file = get_template_directory() . '/index.html';
+                if (file_exists($index_file)) {
+                    status_header(200);
+                    header('Content-Type: text/html; charset=UTF-8');
+                    $content = file_get_contents($index_file);
+                    
+                    $current_path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+                    $wordpress_vars = sprintf(
+                        '<script>
+                            window.WORDPRESS_API_URL = "%s";
+                            window.WOOCOMMERCE_API_URL = "%s";
+                            window.THEME_URL = "%s";
+                            window.INITIAL_PATH = "%s";
+                        </script>',
+                        esc_js(home_url('/wp-json/wp/v2')),
+                        esc_js(home_url('/wp-json/fitbody/v1')),
+                        esc_js(get_template_directory_uri()),
+                        esc_js($current_path)
+                    );
+                    
+                    $content = str_replace('</head>', $wordpress_vars . '</head>', $content);
+                    
+                    // Fix asset paths to point to theme directory
+                    $theme_url = get_template_directory_uri();
+                    $content = preg_replace('/(href|src)=(["\'])\//', '$1=$2' . $theme_url . '/', $content);
+                    $content = str_replace('"/images/', '"' . $theme_url . '/images/', $content);
+                    $content = str_replace('"/assets/', '"' . $theme_url . '/assets/', $content);
+                    
+                    echo $content;
+                    exit;
+                }
+            }
+        }
+    }
+});
+
 // Load diagnostic page
 require_once get_template_directory() . '/diagnostic.php';
-
-/**
- * Prevent WordPress from overwriting custom .htaccess rules
- * This ensures our CORS and custom configurations persist
- */
-add_filter('flush_rewrite_rules_hard', function($hard) {
-    // Return false to prevent .htaccess from being overwritten
-    // Rewrite rules will still be flushed in the database
-    return false;
-});
-
-/**
- * Preserve custom .htaccess content when WordPress tries to update it
- */
-add_filter('mod_rewrite_rules', function($rules) {
-    // Add our custom CORS headers before WordPress rules
-    $custom_rules = "# CORS Headers for API requests\n";
-    $custom_rules .= "<IfModule mod_headers.c>\n";
-    $custom_rules .= "    Header always set Access-Control-Allow-Origin \"*\"\n";
-    $custom_rules .= "    Header always set Access-Control-Allow-Methods \"GET, POST, PUT, DELETE, OPTIONS\"\n";
-    $custom_rules .= "    Header always set Access-Control-Allow-Headers \"Authorization, Content-Type, X-Requested-With, X-Cart-Session\"\n";
-    $custom_rules .= "    Header always set Access-Control-Expose-Headers \"X-Cart-Session, X-WP-Total, X-WP-TotalPages\"\n";
-    $custom_rules .= "    Header always set Access-Control-Allow-Credentials \"true\"\n";
-    $custom_rules .= "</IfModule>\n\n";
-    
-    $custom_rules .= "# Handle preflight OPTIONS requests\n";
-    $custom_rules .= "<IfModule mod_rewrite.c>\n";
-    $custom_rules .= "    RewriteCond %{REQUEST_METHOD} OPTIONS\n";
-    $custom_rules .= "    RewriteRule ^(.*)$ $1 [R=200,L]\n";
-    $custom_rules .= "</IfModule>\n\n";
-    
-    return $custom_rules . $rules;
-});
 
 /**
  * Theme setup with SEO support
@@ -77,40 +91,6 @@ function fitbody_theme_setup() {
     add_image_size('product-schema', 800, 800, true); // Product Schema
 }
 add_action('after_setup_theme', 'fitbody_theme_setup');
-
-// ============================================================================
-// REDIRECT API DOMAIN TO MAIN SITE (EXCEPT ADMIN & API)
-// ============================================================================
-
-add_action('template_redirect', function() {
-    // Only redirect if on api.fitbody.mk
-    if ($_SERVER['HTTP_HOST'] !== 'api.fitbody.mk') {
-        return;
-    }
-    
-    // Don't redirect admin panel
-    if (is_admin()) {
-        return;
-    }
-    
-    // Don't redirect REST API requests
-    if (defined('REST_REQUEST') && REST_REQUEST) {
-        return;
-    }
-    
-    // Don't redirect wp-admin, wp-login, wp-json
-    $request_uri = $_SERVER['REQUEST_URI'];
-    if (strpos($request_uri, '/wp-admin') === 0 || 
-        strpos($request_uri, '/wp-login') === 0 || 
-        strpos($request_uri, '/wp-json') === 0) {
-        return;
-    }
-    
-    // Redirect everything else to fitbody.mk
-    $redirect_url = 'https://fitbody.mk' . $request_uri;
-    wp_redirect($redirect_url, 301);
-    exit;
-}, 1);
 
 /**
  * SEO meta tags for WordPress pages
@@ -264,7 +244,7 @@ add_action('wp_head', 'fitbody_add_local_business_schema', 6);
 
 /**
  * Minimal frontend assets.
- * WordPress only serves API endpoints - no frontend assets needed.
+ * Next.js CSS/JS come from index.html + /_next; do not enqueue them here.
  */
 function fitbody_enqueue_assets() {
     if (is_admin()) {
@@ -282,6 +262,80 @@ function fitbody_enqueue_assets() {
     }
 }
 add_action('wp_enqueue_scripts', 'fitbody_enqueue_assets');
+
+/**
+ * Handle Next.js routing for product pages and other app routes
+ */
+function fitbody_handle_nextjs_routing() {
+    // Get the current request
+    $request_uri = $_SERVER['REQUEST_URI'];
+    $parsed_url = parse_url($request_uri);
+    $path = $parsed_url['path'];
+    
+    // Remove trailing slash
+    $path = rtrim($path, '/');
+    
+    // Define Next.js routes
+    $nextjs_routes = [
+        '/products',
+        '/dealer',
+        '/cart',
+        '/checkout',
+        '/about',
+        '/contact',
+        '/blog'
+    ];
+    
+    // Check if this is a Next.js route
+    $is_nextjs_route = false;
+    foreach ($nextjs_routes as $route) {
+        if ($path === $route || strpos($path, $route . '/') === 0) {
+            $is_nextjs_route = true;
+            break;
+        }
+    }
+    
+    // If it's a Next.js route, serve the static app
+    if ($is_nextjs_route) {
+        $index_file = get_template_directory() . '/index.html';
+        
+        if (file_exists($index_file)) {
+            // Set proper headers
+            header('Content-Type: text/html; charset=UTF-8');
+            
+            // Read and serve the Next.js index.html
+            $content = file_get_contents($index_file);
+            
+            // Inject WordPress variables for API URLs and current path
+            $current_path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+            $wordpress_vars = sprintf(
+                '<script>
+                    window.WORDPRESS_API_URL = "%s";
+                    window.WOOCOMMERCE_API_URL = "%s";
+                    window.THEME_URL = "%s";
+                    window.INITIAL_PATH = "%s";
+                </script>',
+                esc_js(home_url('/wp-json/wp/v2')),
+                esc_js(home_url('/wp-json/fitbody/v1')),
+                esc_js(get_template_directory_uri()),
+                esc_js($current_path)
+            );
+            
+            // Insert variables before closing head tag
+            $content = str_replace('</head>', $wordpress_vars . '</head>', $content);
+            
+            // Fix asset paths to point to theme directory
+            $theme_url = get_template_directory_uri();
+            $content = preg_replace('/(href|src)=(["\'])\//', '$1=$2' . $theme_url . '/', $content);
+            $content = str_replace('"/images/', '"' . $theme_url . '/images/', $content);
+            $content = str_replace('"/assets/', '"' . $theme_url . '/assets/', $content);
+            
+            echo $content;
+            exit;
+        }
+    }
+}
+add_action('template_redirect', 'fitbody_handle_nextjs_routing', 1);
 
 /**
  * CORS Headers for API requests
@@ -309,10 +363,8 @@ function fitbody_add_cors_headers() {
     }
     
     header('Access-Control-Allow-Methods: GET, POST, OPTIONS, PUT, DELETE');
-    header('Access-Control-Allow-Headers: Authorization, Content-Type, X-Requested-With, X-Cart-Session');
+    header('Access-Control-Allow-Headers: Authorization, Content-Type, X-Requested-With');
     header('Access-Control-Allow-Credentials: true');
-    // IMPORTANT: Expose pagination headers so JavaScript can read them
-    header('Access-Control-Expose-Headers: X-Cart-Session, X-WP-Total, X-WP-TotalPages');
     
     // Handle preflight requests
     if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
@@ -332,8 +384,7 @@ function fitbody_jwt_auth_cors() {
     if (!headers_sent()) {
         header('Access-Control-Allow-Origin: *');
         header('Access-Control-Allow-Methods: GET, POST, OPTIONS, PUT, DELETE');
-        header('Access-Control-Allow-Headers: Authorization, Content-Type, X-Requested-With, X-Cart-Session');
-        header('Access-Control-Expose-Headers: X-Cart-Session');
+        header('Access-Control-Allow-Headers: Authorization, Content-Type, X-Requested-With');
     }
     
     if ($_SERVER['REQUEST_METHOD'] == 'OPTIONS') {
@@ -352,15 +403,6 @@ function fitbody_jwt_auth_secret_key($key) {
 add_filter('jwt_auth_secret_key', 'fitbody_jwt_auth_secret_key');
 
 /**
- * FitBody E-commerce Theme Functions
- * 
- * Custom WordPress theme for FitBody.mk e-commerce platform
- */
-
-// Include custom cart system
-require_once get_template_directory() . '/custom-cart.php';
-
-/**
  * Initialize WooCommerce for REST API requests
  */
 function fitbody_init_woocommerce_for_api() {
@@ -368,62 +410,24 @@ function fitbody_init_woocommerce_for_api() {
         return;
     }
     
-    // Get or create session token from request header
-    $session_token = null;
-    $headers = getallheaders();
-    
-    if (isset($headers['X-Cart-Session'])) {
-        $session_token = $headers['X-Cart-Session'];
-    } elseif (isset($_SERVER['HTTP_X_CART_SESSION'])) {
-        $session_token = $_SERVER['HTTP_X_CART_SESSION'];
-    }
-    
-    // Generate new token if none exists
-    if (!$session_token) {
-        $session_token = wp_generate_uuid4();
-    }
-    
-    error_log('Cart session token: ' . $session_token);
-    
-    // Initialize WooCommerce session with custom handler
-    if (!WC()->session || !WC()->session->has_session()) {
+    // Initialize WooCommerce session if not already done
+    if (!WC()->session) {
         WC()->session = new WC_Session_Handler();
         WC()->session->init();
-        
-        // Set custom session key based on our token
-        WC()->session->set_customer_session_cookie(true);
-        $_COOKIE['wp_woocommerce_session_' . COOKIEHASH] = $session_token;
     }
     
-    // Initialize customer before cart
+    if (!WC()->cart) {
+        WC()->cart = new WC_Cart();
+    }
+    
     if (!WC()->customer) {
         WC()->customer = new WC_Customer();
     }
     
-    // Initialize cart
-    if (!WC()->cart) {
-        WC()->cart = new WC_Cart();
-        // Load cart from session after initializing
+    // Load cart from session
+    if (WC()->cart && WC()->session) {
         WC()->cart->get_cart_from_session();
     }
-    
-    error_log('Cart initialized - Items count: ' . WC()->cart->get_cart_contents_count());
-    error_log('Cart contents: ' . print_r(array_keys(WC()->cart->get_cart()), true));
-    
-    // Store session token for response
-    if (!defined('FITBODY_CART_SESSION')) {
-        define('FITBODY_CART_SESSION', $session_token);
-    }
-}
-
-/**
- * Add cart session token to response headers
- */
-function fitbody_add_cart_session_header($response) {
-    if (defined('FITBODY_CART_SESSION')) {
-        $response->header('X-Cart-Session', FITBODY_CART_SESSION);
-    }
-    return $response;
 }
 
 /**
@@ -555,13 +559,6 @@ function fitbody_register_woocommerce_proxy() {
         'callback' => 'fitbody_get_featured_products',
         'permission_callback' => '__return_true',
     ]);
-    
-    // Contact form endpoint
-    register_rest_route('fitbody/v1', '/contact', [
-        'methods'  => 'POST',
-        'callback' => 'fitbody_handle_contact_form',
-        'permission_callback' => '__return_true',
-    ]);
 }
 add_action('rest_api_init', 'fitbody_register_woocommerce_proxy');
 
@@ -622,8 +619,7 @@ function fitbody_init_wc_for_rest_api() {
         fitbody_init_woocommerce_for_api();
     }
 }
-// Use wp_loaded instead of init to ensure WooCommerce translations are loaded first
-add_action('wp_loaded', 'fitbody_init_wc_for_rest_api');
+add_action('init', 'fitbody_init_wc_for_rest_api');
 
 /**
  * Proxy WooCommerce products API
@@ -1208,55 +1204,32 @@ function fitbody_proxy_woocommerce_product_by_slug($request) {
     $decoded_slug = urldecode($slug);
     
     // Log both versions for debugging
-    error_log('=== PRODUCT BY SLUG DEBUG ===');
     error_log('Original slug: ' . $slug);
     error_log('Decoded slug: ' . $decoded_slug);
     
-    // Try using get_page_by_path first (most reliable for exact slug match)
+    // Try to find the product with the decoded slug first
     $post = get_page_by_path($decoded_slug, OBJECT, 'product');
     
+    // If not found with decoded slug, try with original slug
     if (!$post) {
-        error_log('Not found with decoded slug, trying original');
+        error_log('Product not found with decoded slug, trying original slug');
         $post = get_page_by_path($slug, OBJECT, 'product');
     }
     
-    $product = null;
-    
-    if ($post && $post->post_status === 'publish') {
-        error_log('Found via get_page_by_path: ' . $post->ID);
-        $product = wc_get_product($post->ID);
-    }
-    
-    // Fallback to wc_get_products if get_page_by_path didn't work
-    if (!$product) {
-        error_log('Trying wc_get_products as fallback');
-        $products = wc_get_products([
-            'slug' => $decoded_slug,
-            'status' => 'publish',
-            'limit' => 1,
-        ]);
-        
-        if (empty($products)) {
-            $products = wc_get_products([
-                'slug' => $slug,
-                'status' => 'publish',
-                'limit' => 1,
-            ]);
-        }
-        
-        if (!empty($products)) {
-            $product = $products[0];
-            error_log('Found via wc_get_products: ' . $product->get_id());
-        }
-    }
-    
-    if (!$product) {
+    if (!$post || $post->post_status !== 'publish') {
         error_log('Product not found for slug: ' . $slug . ' (decoded: ' . $decoded_slug . ')');
         return new WP_Error('product_not_found', 'Product not found', ['status' => 404]);
     }
     
-    error_log('Final product: ' . $product->get_name() . ' (ID: ' . $product->get_id() . ', Slug: ' . $product->get_slug() . ')');
-    error_log('Product image ID: ' . $product->get_image_id());
+    // Get the WooCommerce product object
+    $product = wc_get_product($post->ID);
+    
+    if (!$product) {
+        error_log('WooCommerce product not found for post ID: ' . $post->ID);
+        return new WP_Error('product_not_found', 'Product not found', ['status' => 404]);
+    }
+    
+    error_log('Found product: ' . $product->get_name() . ' (ID: ' . $product->get_id() . ')');
 
     // Format product for API response
     $dealer_price = get_post_meta($product->get_id(), '_dealer_price', true);
@@ -1634,146 +1607,666 @@ function fitbody_get_featured_products($request) {
 }
 
 function fitbody_proxy_get_cart($request) {
-    $session_token = fitbody_get_session_token();
+    if (!function_exists('WC')) {
+        return new WP_Error('woocommerce_not_active', 'WooCommerce is not active', ['status' => 500]);
+    }
+
+    // Initialize WooCommerce
+    fitbody_init_woocommerce_for_api();
+    
+    // CRITICAL: Ensure authentication is called for cart requests
+    fitbody_authenticate_rest_user();
+
+    // Check if user is dealer
+    $is_dealer = false;
     $user = wp_get_current_user();
-    $user_id = $user && $user->ID > 0 ? $user->ID : null;
     
-    error_log('GET CART - Session: ' . $session_token . ', User ID: ' . ($user_id ?: 'guest'));
+    // Debug logging
+    error_log('=== CART API DEBUG ===');
+    error_log('User ID: ' . ($user ? $user->ID : 'none'));
+    error_log('User Email: ' . ($user ? $user->user_email : 'none'));
     
-    $cart_data = fitbody_format_cart_response($session_token, $user_id);
+    if ($user && $user->ID > 0) {
+        $is_dealer_meta = get_user_meta($user->ID, 'is_dealer', true);
+        $dealer_status = get_user_meta($user->ID, 'dealer_status', true);
+        $is_dealer = $is_dealer_meta === '1' && $dealer_status === 'approved';
+        
+        error_log('Is Dealer Meta: ' . $is_dealer_meta);
+        error_log('Dealer Status: ' . $dealer_status);
+        error_log('Final Is Dealer: ' . ($is_dealer ? 'YES' : 'NO'));
+    } else {
+        error_log('No authenticated user found');
+    }
+
+    // Get cart contents
+    $cart = WC()->cart;
+    if (!$cart) {
+        error_log('WooCommerce cart not initialized');
+        return rest_ensure_response([
+            'items' => [],
+            'totals' => [
+                'subtotal' => '0',
+                'total' => '0',
+                'currency' => get_woocommerce_currency()
+            ]
+        ]);
+    }
+
+    // Force cart calculation to trigger pricing hooks
+    $cart->calculate_totals();
+
+    $cart_items = [];
+    $cart_contents = $cart->get_cart();
     
-    $response = rest_ensure_response($cart_data);
-    $response->header('X-Cart-Session', $session_token);
+    error_log('Cart items count: ' . count($cart_contents));
     
-    return $response;
+    // If cart is empty, try to load from transient
+    if (empty($cart_contents)) {
+        $transient_cart = fitbody_load_cart_from_transient();
+        if ($transient_cart && is_array($transient_cart)) {
+            // Restore cart from transient
+            foreach ($transient_cart as $cart_item_key => $cart_item) {
+                $cart->restore_cart_item($cart_item_key, $cart_item);
+            }
+            $cart_contents = $cart->get_cart();
+            error_log('Restored cart from transient, new count: ' . count($cart_contents));
+        }
+    }
+    
+    foreach ($cart_contents as $cart_item_key => $cart_item) {
+        $product = $cart_item['data'];
+        if ($product && $product->exists()) {
+            // Get product image
+            $image_id = $product->get_image_id();
+            $image_url = $image_id ? wp_get_attachment_url($image_id) : '';
+            
+            // Force recalculation of pricing for this cart item
+            $product_id = $cart_item['product_id'];
+            
+            error_log('Processing cart item - Product ID: ' . $product_id . ', Name: ' . $product->get_name());
+            
+            // Get original prices
+            $original_price = $product->get_price();
+            $regular_price = $product->get_regular_price();
+            
+            error_log('Original price: ' . $original_price . ', Regular price: ' . $regular_price);
+            
+            // Use dealer price if applicable
+            $display_price = $original_price;
+            $line_total = $cart_item['line_total'];
+            
+            if ($is_dealer) {
+                $dealer_price = get_post_meta($product_id, '_dealer_price', true);
+                error_log('Dealer price from meta: ' . ($dealer_price ?: 'NOT SET'));
+                
+                if ($dealer_price && is_numeric($dealer_price) && $dealer_price > 0) {
+                    // Override the product price for dealers
+                    $product->set_price($dealer_price);
+                    $display_price = $dealer_price;
+                    $line_total = $dealer_price * $cart_item['quantity'];
+                    error_log('APPLIED DEALER PRICE: ' . $dealer_price . ' for product ' . $product_id);
+                } else {
+                    error_log('Dealer price not valid for product ' . $product_id);
+                }
+            } else {
+                error_log('User is not dealer, checking for promotions...');
+                
+                // Check for promotion pricing for regular users
+                $is_promotion = get_post_meta($product_id, '_is_promotion', true) === 'yes';
+                $promotion_price = get_post_meta($product_id, '_promotion_price', true);
+                $promotion_start_date = get_post_meta($product_id, '_promotion_start_date', true);
+                $promotion_end_date = get_post_meta($product_id, '_promotion_end_date', true);
+                
+                error_log('Promotion check - is_promotion: ' . ($is_promotion ? 'yes' : 'no') . ', price: ' . ($promotion_price ?: 'none'));
+                
+                // Check if promotion is currently active
+                $promotion_active = false;
+                if ($is_promotion && $promotion_price) {
+                    $current_date = current_time('Y-m-d');
+                    $promotion_active = true;
+                    
+                    if ($promotion_start_date && $current_date < $promotion_start_date) {
+                        $promotion_active = false;
+                    }
+                    
+                    if ($promotion_end_date && $current_date > $promotion_end_date) {
+                        $promotion_active = false;
+                    }
+                }
+                
+                if ($promotion_active && $promotion_price && is_numeric($promotion_price)) {
+                    $product->set_price($promotion_price);
+                    $display_price = $promotion_price;
+                    $line_total = $promotion_price * $cart_item['quantity'];
+                    error_log('APPLIED PROMOTION PRICE: ' . $promotion_price . ' for product ' . $product_id);
+                }
+            }
+            
+            error_log('Final display price: ' . $display_price . ', line total: ' . $line_total);
+            
+            $cart_items[] = [
+                'key' => $cart_item_key,
+                'id' => $product_id,
+                'quantity' => $cart_item['quantity'],
+                'name' => $product->get_name(),
+                'price' => $display_price,
+                'total' => $line_total,
+                'variation_id' => isset($cart_item['variation_id']) ? $cart_item['variation_id'] : null,
+                'variation' => isset($cart_item['variation']) ? $cart_item['variation'] : null,
+                'image' => [
+                    'id' => $image_id,
+                    'src' => $image_url,
+                    'alt' => get_post_meta($image_id, '_wp_attachment_image_alt', true) ?: $product->get_name(),
+                ]
+            ];
+        }
+    }
+
+    // Calculate totals with dealer pricing
+    $subtotal = 0;
+    $total = 0;
+    foreach ($cart_items as $item) {
+        $subtotal += floatval($item['total']);
+        $total += floatval($item['total']);
+    }
+    
+    error_log('Final cart totals - Subtotal: ' . $subtotal . ', Total: ' . $total);
+    error_log('=== END CART API DEBUG ===');
+
+    return rest_ensure_response([
+        'items' => $cart_items,
+        'totals' => [
+            'subtotal' => strval($subtotal),
+            'total' => strval($total),
+            'currency' => get_woocommerce_currency()
+        ]
+    ]);
 }
 
 function fitbody_proxy_add_to_cart($request) {
+    if (!function_exists('WC')) {
+        return new WP_Error('woocommerce_not_active', 'WooCommerce is not active', ['status' => 500]);
+    }
+
     try {
         $product_id = $request->get_param('id');
         $quantity = $request->get_param('quantity') ?: 1;
-        $variation_id = $request->get_param('variation_id') ?: null;
-        $variation_data = $request->get_param('variation_data') ?: null;
+        $variation_id = $request->get_param('variation_id') ?: 0;
+        $variation_data = $request->get_param('variation_data') ?: [];
 
         if (!$product_id) {
             return new WP_Error('missing_product_id', 'Product ID is required', ['status' => 400]);
         }
 
-        // Get session token and user
-        $session_token = fitbody_get_session_token();
-        $user = wp_get_current_user();
-        $user_id = $user && $user->ID > 0 ? $user->ID : null;
+        // Initialize WooCommerce
+        fitbody_init_woocommerce_for_api();
         
-        error_log('ADD TO CART - Session: ' . $session_token . ', User: ' . ($user_id ?: 'guest') . ', Product: ' . $product_id);
+        // CRITICAL: Ensure authentication is called for add to cart requests
+        fitbody_authenticate_rest_user();
+
+        // Check if user is dealer and get dealer pricing
+        $is_dealer = false;
+        $user = wp_get_current_user();
+        
+        error_log('=== ADD TO CART DEBUG ===');
+        error_log('User ID: ' . ($user ? $user->ID : 'none'));
+        error_log('Product ID: ' . $product_id);
+        error_log('Variation ID: ' . $variation_id);
+        error_log('Variation Data: ' . print_r($variation_data, true));
+        
+        if ($user && $user->ID > 0) {
+            $is_dealer_meta = get_user_meta($user->ID, 'is_dealer', true);
+            $dealer_status = get_user_meta($user->ID, 'dealer_status', true);
+            $is_dealer = $is_dealer_meta === '1' && $dealer_status === 'approved';
+            
+            error_log('Is Dealer Meta: ' . $is_dealer_meta);
+            error_log('Dealer Status: ' . $dealer_status);
+            error_log('Final Is Dealer: ' . ($is_dealer ? 'YES' : 'NO'));
+        }
 
         // Validate product exists
         $product = wc_get_product($product_id);
         if (!$product || !$product->exists()) {
+            error_log('Product not found: ' . $product_id);
             return new WP_Error('invalid_product', 'Product not found', ['status' => 404]);
         }
 
-        // Validate variable products
-        if ($product->is_type('variable') && !$variation_id) {
-            return new WP_Error('missing_variation', 'Variation ID is required for variable products', ['status' => 400]);
+        // Check if product is purchasable
+        if (!$product->is_purchasable()) {
+            error_log('Product not purchasable: ' . $product_id);
+            return new WP_Error('product_not_purchasable', 'Product is not available for purchase', ['status' => 400]);
         }
 
-        // Add to custom cart
-        $cart_item_id = fitbody_add_cart_item($session_token, $product_id, $quantity, $variation_id, $variation_data, $user_id);
-        
-        if (!$cart_item_id) {
-            return new WP_Error('add_failed', 'Failed to add item to cart', ['status' => 500]);
+        // CRITICAL: Validate variable products
+        if ($product->is_type('variable')) {
+            error_log('Processing variable product: ' . $product_id);
+            
+            // For variable products, variation_id is required
+            if (!$variation_id || $variation_id <= 0) {
+                error_log('Missing variation ID for variable product');
+                return new WP_Error('missing_variation', 'Variation ID is required for variable products', ['status' => 400]);
+            }
+            
+            // Validate variation exists
+            $variation = wc_get_product($variation_id);
+            if (!$variation || !$variation->exists() || $variation->get_parent_id() !== $product_id) {
+                error_log('Invalid variation ID: ' . $variation_id . ' for product: ' . $product_id);
+                return new WP_Error('invalid_variation', 'Invalid variation selected', ['status' => 400]);
+            }
+            
+            // Check if variation is purchasable
+            if (!$variation->is_purchasable()) {
+                error_log('Variation not purchasable: ' . $variation_id);
+                return new WP_Error('variation_not_purchasable', 'Selected variation is not available for purchase', ['status' => 400]);
+            }
+            
+            // Validate required variation attributes
+            $variation_attributes = $variation->get_variation_attributes();
+            if (empty($variation_data) && !empty($variation_attributes)) {
+                error_log('Missing variation data for variable product');
+                return new WP_Error('missing_variation_data', 'Variation attributes are required', ['status' => 400]);
+            }
+            
+            error_log('Variable product validation passed');
         }
+
+        // Apply dealer pricing if applicable
+        if ($is_dealer) {
+            $dealer_price = get_post_meta($product_id, '_dealer_price', true);
+            if ($dealer_price) {
+                // Store dealer pricing in session for this product
+                WC()->session->set('dealer_pricing_' . $product_id, $dealer_price);
+                
+                // Hook to modify product price for dealers - use higher priority
+                add_filter('woocommerce_product_get_price', function($price, $product_obj) use ($product_id, $dealer_price) {
+                    if ($product_obj->get_id() == $product_id) {
+                        return $dealer_price;
+                    }
+                    return $price;
+                }, 99, 2);
+                
+                add_filter('woocommerce_product_get_regular_price', function($price, $product_obj) use ($product_id, $dealer_price) {
+                    if ($product_obj->get_id() == $product_id) {
+                        return $dealer_price;
+                    }
+                    return $price;
+                }, 99, 2);
+                
+                // Also hook into cart item price calculation
+                add_filter('woocommerce_add_cart_item_data', function($cart_item_data, $product_id, $variation_id) use ($dealer_price) {
+                    $cart_item_data['dealer_price'] = $dealer_price;
+                    return $cart_item_data;
+                }, 10, 3);
+            }
+        } else {
+            // Check for promotion pricing for regular users
+            $is_promotion = get_post_meta($product_id, '_is_promotion', true) === 'yes';
+            $promotion_price = get_post_meta($product_id, '_promotion_price', true);
+            $promotion_start_date = get_post_meta($product_id, '_promotion_start_date', true);
+            $promotion_end_date = get_post_meta($product_id, '_promotion_end_date', true);
+            
+            // Check if promotion is currently active
+            $promotion_active = false;
+            if ($is_promotion && $promotion_price) {
+                $current_date = current_time('Y-m-d');
+                $promotion_active = true;
+                
+                if ($promotion_start_date && $current_date < $promotion_start_date) {
+                    $promotion_active = false;
+                }
+                
+                if ($promotion_end_date && $current_date > $promotion_end_date) {
+                    $promotion_active = false;
+                }
+            }
+            
+            if ($promotion_active) {
+                // Store promotion pricing in session for this product
+                WC()->session->set('promotion_pricing_' . $product_id, $promotion_price);
+                
+                // Hook to modify product price for promotions
+                add_filter('woocommerce_product_get_price', function($price, $product_obj) use ($product_id, $promotion_price) {
+                    if ($product_obj->get_id() == $product_id) {
+                        return $promotion_price;
+                    }
+                    return $price;
+                }, 99, 2);
+                
+                add_filter('woocommerce_product_get_regular_price', function($price, $product_obj) use ($product_id, $promotion_price) {
+                    if ($product_obj->get_id() == $product_id) {
+                        return $promotion_price;
+                    }
+                    return $price;
+                }, 99, 2);
+                
+                // Also hook into cart item price calculation
+                add_filter('woocommerce_add_cart_item_data', function($cart_item_data, $product_id, $variation_id) use ($promotion_price) {
+                    $cart_item_data['promotion_price'] = $promotion_price;
+                    return $cart_item_data;
+                }, 10, 3);
+            }
+        }
+
+        error_log('Attempting to add to cart - Product: ' . $product_id . ', Quantity: ' . $quantity . ', Variation: ' . $variation_id);
+        error_log('Variation data: ' . print_r($variation_data, true));
         
-        error_log('Successfully added to cart with ID: ' . $cart_item_id);
+        // Clear any existing notices before attempting to add to cart
+        wc_clear_notices();
         
-        // Return updated cart
-        $cart_data = fitbody_format_cart_response($session_token, $user_id);
-        $cart_data['success'] = true;
-        $cart_data['message'] = 'Product added to cart';
-        $cart_data['cart_item_key'] = (string)$cart_item_id;
+        $cart_item_key = WC()->cart->add_to_cart($product_id, $quantity, $variation_id, $variation_data);
         
-        $response = rest_ensure_response($cart_data);
-        $response->header('X-Cart-Session', $session_token);
-        
-        return $response;
+        // Log any WooCommerce notices that were generated
+        $notices = wc_get_notices();
+        if (!empty($notices)) {
+            error_log('WooCommerce notices after add_to_cart: ' . print_r($notices, true));
+        }
+
+        if ($cart_item_key) {
+            error_log('Successfully added to cart with key: ' . $cart_item_key);
+            
+            // Save cart session
+            WC()->cart->set_session();
+            
+            // Also save to transient as backup
+            $cart_contents = WC()->cart->get_cart();
+            fitbody_save_cart_to_transient($cart_contents);
+            
+            // Return updated cart data with proper dealer pricing
+            $cart = WC()->cart;
+            $cart_items = [];
+            $subtotal = 0;
+            $total = 0;
+            
+            foreach ($cart->get_cart() as $cart_key => $cart_item) {
+                $item_product = $cart_item['data'];
+                // Get product image
+                $image_id = $item_product->get_image_id();
+                $image_url = $image_id ? wp_get_attachment_url($image_id) : '';
+                
+                // Use the actual price from the cart item (which should have dealer pricing applied)
+                $display_price = $item_product->get_price();
+                $line_total = $display_price * $cart_item['quantity'];
+                
+                $cart_items[] = [
+                    'key' => $cart_key,
+                    'id' => $cart_item['product_id'],
+                    'quantity' => $cart_item['quantity'],
+                    'name' => $item_product->get_name(),
+                    'price' => $display_price,
+                    'total' => $line_total,
+                    'image' => [
+                        'id' => $image_id,
+                        'src' => $image_url,
+                        'alt' => get_post_meta($image_id, '_wp_attachment_image_alt', true) ?: $item_product->get_name(),
+                    ]
+                ];
+                
+                $subtotal += $line_total;
+                $total += $line_total;
+            }
+
+            return rest_ensure_response([
+                'success' => true,
+                'cart_item_key' => $cart_item_key,
+                'message' => 'Product added to cart',
+                'items' => $cart_items,
+                'totals' => [
+                    'subtotal' => strval($subtotal),
+                    'total' => strval($total),
+                    'currency' => get_woocommerce_currency()
+                ]
+            ]);
+        } else {
+            error_log('Failed to add product to cart - WooCommerce add_to_cart returned false');
+            
+            // Get WooCommerce notices for more detailed error info
+            $notices = wc_get_notices('error');
+            $error_message = 'Failed to add product to cart';
+            
+            if (!empty($notices)) {
+                $error_message .= ': ' . implode(', ', array_column($notices, 'notice'));
+                wc_clear_notices(); // Clear notices after capturing them
+            }
+            
+            return new WP_Error('add_to_cart_failed', $error_message, ['status' => 500]);
+        }
         
     } catch (Exception $e) {
         error_log('Add to cart exception: ' . $e->getMessage());
-        return new WP_Error('add_to_cart_error', 'An error occurred: ' . $e->getMessage(), ['status' => 500]);
+        error_log('Stack trace: ' . $e->getTraceAsString());
+        return new WP_Error('add_to_cart_error', 'An error occurred while adding to cart: ' . $e->getMessage(), ['status' => 500]);
     }
 }
 
 function fitbody_proxy_update_cart_item($request) {
-    $cart_item_id = $request->get_param('key');
+    if (!function_exists('WC')) {
+        return new WP_Error('woocommerce_not_active', 'WooCommerce is not active', ['status' => 500]);
+    }
+
+    $key = $request->get_param('key');
     $quantity = $request->get_param('quantity');
 
-    error_log("Cart update request - Key: {$cart_item_id}, Quantity: {$quantity}");
+    error_log("Cart update request - Key: {$key}, Quantity: {$quantity}");
 
-    if (!$cart_item_id || !isset($quantity)) {
+    if (!$key || !isset($quantity)) {
         error_log('Cart update failed: Missing parameters');
         return new WP_Error('missing_parameters', 'Key and quantity are required', ['status' => 400]);
     }
 
-    // Validate quantity is a non-negative integer
+    // Validate quantity is a positive integer
     $quantity = intval($quantity);
     if ($quantity < 0) {
         error_log('Cart update failed: Invalid quantity');
-        return new WP_Error('invalid_quantity', 'Quantity must be a non-negative integer', ['status' => 400]);
+        return new WP_Error('invalid_quantity', 'Quantity must be a positive integer', ['status' => 400]);
     }
 
-    $session_token = fitbody_get_session_token();
+    // Initialize WooCommerce
+    fitbody_init_woocommerce_for_api();
+
+    // Check if user is dealer
+    $is_dealer = false;
     $user = wp_get_current_user();
-    $user_id = $user && $user->ID > 0 ? $user->ID : null;
-    
-    error_log('UPDATE CART - Session: ' . $session_token . ', Item ID: ' . $cart_item_id . ', Quantity: ' . $quantity);
+    if ($user && $user->ID > 0) {
+        $is_dealer = get_user_meta($user->ID, 'is_dealer', true) === '1';
+        $dealer_status = get_user_meta($user->ID, 'dealer_status', true);
+        $is_dealer = $is_dealer && $dealer_status === 'approved';
+    }
 
     try {
-        // Update quantity (or remove if quantity is 0)
-        $success = fitbody_update_cart_item($cart_item_id, $quantity);
+        $cart = WC()->cart;
+        if (!$cart) {
+            error_log('Cart update failed: Cart not initialized');
+            return new WP_Error('cart_not_initialized', 'Cart not initialized', ['status' => 500]);
+        }
 
-        if ($success !== false) {
-            $cart_data = fitbody_format_cart_response($session_token, $user_id);
-            $cart_data['success'] = true;
-            $cart_data['message'] = $quantity === 0 ? 'Cart item removed' : 'Cart item updated';
-            
-            $response = rest_ensure_response($cart_data);
-            $response->header('X-Cart-Session', $session_token);
-            
-            return $response;
+        // Check if the cart item exists
+        $cart_contents = $cart->get_cart();
+        error_log('Available cart keys: ' . print_r(array_keys($cart_contents), true));
+        error_log('Looking for key: ' . $key);
+        
+        if (!isset($cart_contents[$key])) {
+            error_log("Cart update failed: Item with key {$key} not found in cart");
+            error_log('Available keys: ' . implode(', ', array_keys($cart_contents)));
+            return new WP_Error('item_not_found', 'Cart item not found', ['status' => 404]);
+        }
+
+        error_log('Cart contents before update: ' . print_r(array_keys($cart_contents), true));
+
+        // If quantity is 0, remove the item
+        if ($quantity === 0) {
+            $success = $cart->remove_cart_item($key);
+            $action = 'removed';
         } else {
-            error_log("Cart update failed for item {$cart_item_id}");
-            return new WP_Error('update_failed', 'Failed to update cart item', ['status' => 500]);
+            $success = $cart->set_quantity($key, $quantity);
+            $action = 'updated';
+        }
+
+        if ($success) {
+            error_log("Cart item {$action} successfully");
+            
+            // Save cart session
+            WC()->cart->set_session();
+            
+            // Also save to transient as backup
+            $cart_contents = WC()->cart->get_cart();
+            fitbody_save_cart_to_transient($cart_contents);
+            
+            // Return updated cart data
+            $cart_items = [];
+            foreach ($cart->get_cart() as $cart_key => $cart_item) {
+                $item_product = $cart_item['data'];
+                if ($item_product && $item_product->exists()) {
+                    // Get product image
+                    $image_id = $item_product->get_image_id();
+                    $image_url = $image_id ? wp_get_attachment_url($image_id) : '';
+                    
+                    // Use dealer price if applicable
+                    $display_price = $item_product->get_price();
+                    $line_total = $cart_item['line_total'];
+                    
+                    if ($is_dealer) {
+                        $dealer_price = get_post_meta($cart_item['product_id'], '_dealer_price', true);
+                        if ($dealer_price) {
+                            $display_price = $dealer_price;
+                            $line_total = $dealer_price * $cart_item['quantity'];
+                        }
+                    }
+                    
+                    $cart_items[] = [
+                        'key' => $cart_key,
+                        'id' => $cart_item['product_id'],
+                        'quantity' => $cart_item['quantity'],
+                        'name' => $item_product->get_name(),
+                        'price' => $display_price,
+                        'total' => $line_total,
+                        'image' => [
+                            'id' => $image_id,
+                            'src' => $image_url,
+                            'alt' => get_post_meta($image_id, '_wp_attachment_image_alt', true) ?: $item_product->get_name(),
+                        ]
+                    ];
+                }
+            }
+
+            // Calculate totals with dealer pricing
+            $subtotal = 0;
+            $total = 0;
+            foreach ($cart_items as $item) {
+                $subtotal += floatval($item['total']);
+                $total += floatval($item['total']);
+            }
+
+            $response_data = [
+                'success' => true,
+                'message' => "Cart item {$action}",
+                'items' => $cart_items,
+                'totals' => [
+                    'subtotal' => strval($subtotal),
+                    'total' => strval($total),
+                    'currency' => get_woocommerce_currency()
+                ]
+            ];
+
+            error_log('Cart update response: ' . print_r($response_data, true));
+            return rest_ensure_response($response_data);
+        } else {
+            error_log("Cart update failed: set_quantity/remove_cart_item returned false");
+            return new WP_Error('update_failed', "Failed to {$action} cart item", ['status' => 500]);
         }
     } catch (Exception $e) {
         error_log('Cart update exception: ' . $e->getMessage());
+        error_log('Stack trace: ' . $e->getTraceAsString());
         return new WP_Error('update_error', $e->getMessage(), ['status' => 500]);
     }
 }
 
 function fitbody_proxy_remove_cart_item($request) {
-    $cart_item_id = $request->get_param('key');
+    if (!function_exists('WC')) {
+        return new WP_Error('woocommerce_not_active', 'WooCommerce is not active', ['status' => 500]);
+    }
 
-    if (!$cart_item_id) {
+    $key = $request->get_param('key');
+
+    if (!$key) {
         return new WP_Error('missing_key', 'Cart item key is required', ['status' => 400]);
     }
 
-    $session_token = fitbody_get_session_token();
-    $user = wp_get_current_user();
-    $user_id = $user && $user->ID > 0 ? $user->ID : null;
-    
-    error_log('REMOVE FROM CART - Session: ' . $session_token . ', Item ID: ' . $cart_item_id);
+    // Initialize WooCommerce
+    fitbody_init_woocommerce_for_api();
 
-    $success = fitbody_remove_cart_item($cart_item_id);
+    // Check if user is dealer
+    $is_dealer = false;
+    $user = wp_get_current_user();
+    if ($user && $user->ID > 0) {
+        $is_dealer = get_user_meta($user->ID, 'is_dealer', true) === '1';
+        $dealer_status = get_user_meta($user->ID, 'dealer_status', true);
+        $is_dealer = $is_dealer && $dealer_status === 'approved';
+    }
+
+    $success = WC()->cart->remove_cart_item($key);
 
     if ($success) {
-        $cart_data = fitbody_format_cart_response($session_token, $user_id);
-        $cart_data['success'] = true;
-        $cart_data['message'] = 'Cart item removed';
+        // Save cart session
+        WC()->cart->set_session();
         
-        $response = rest_ensure_response($cart_data);
-        $response->header('X-Cart-Session', $session_token);
+        // Also save to transient as backup
+        $cart_contents = WC()->cart->get_cart();
+        fitbody_save_cart_to_transient($cart_contents);
         
-        return $response;
+        // Return updated cart data
+        $cart = WC()->cart;
+        $cart_items = [];
+        foreach ($cart->get_cart() as $cart_key => $cart_item) {
+            $item_product = $cart_item['data'];
+            // Get product image
+            $image_id = $item_product->get_image_id();
+            $image_url = $image_id ? wp_get_attachment_url($image_id) : '';
+            
+            // Use dealer price if applicable
+            $display_price = $item_product->get_price();
+            $line_total = $cart_item['line_total'];
+            
+            if ($is_dealer) {
+                $dealer_price = get_post_meta($cart_item['product_id'], '_dealer_price', true);
+                if ($dealer_price) {
+                    $display_price = $dealer_price;
+                    $line_total = $dealer_price * $cart_item['quantity'];
+                }
+            }
+            
+            $cart_items[] = [
+                'key' => $cart_key,
+                'id' => $cart_item['product_id'],
+                'quantity' => $cart_item['quantity'],
+                'name' => $item_product->get_name(),
+                'price' => $display_price,
+                'total' => $line_total,
+                'image' => [
+                    'id' => $image_id,
+                    'src' => $image_url,
+                    'alt' => get_post_meta($image_id, '_wp_attachment_image_alt', true) ?: $item_product->get_name(),
+                ]
+            ];
+        }
+
+        // Calculate totals with dealer pricing
+        $subtotal = 0;
+        $total = 0;
+        foreach ($cart_items as $item) {
+            $subtotal += floatval($item['total']);
+            $total += floatval($item['total']);
+        }
+
+        return rest_ensure_response([
+            'success' => true,
+            'message' => 'Cart item removed',
+            'items' => $cart_items,
+            'totals' => [
+                'subtotal' => strval($subtotal),
+                'total' => strval($total),
+                'currency' => get_woocommerce_currency()
+            ]
+        ]);
     } else {
         return new WP_Error('remove_failed', 'Failed to remove cart item', ['status' => 500]);
     }
@@ -1924,6 +2417,27 @@ function fitbody_create_order($request) {
         return new WP_Error('invalid_email', 'Invalid email format', ['status' => 400]);
     }
 
+    // Check if cart items are provided in the request, but prefer using actual cart contents
+    $use_cart_contents = true;
+    if (empty($order_data['items']) || !is_array($order_data['items'])) {
+        // If no items provided, try to use cart contents
+        fitbody_init_woocommerce_for_api();
+        $cart = WC()->cart;
+        if (!$cart || $cart->is_empty()) {
+            error_log('Order creation failed: No items provided and cart is empty');
+            return new WP_Error('no_items', 'No items provided for the order and cart is empty', ['status' => 400]);
+        }
+    } else {
+        // Items provided, but we'll still prefer cart contents if available for accurate pricing
+        fitbody_init_woocommerce_for_api();
+        $cart = WC()->cart;
+        if ($cart && !$cart->is_empty()) {
+            $use_cart_contents = true;
+        } else {
+            $use_cart_contents = false;
+        }
+    }
+
     try {
         // Create new order
         $order = wc_create_order();
@@ -1945,70 +2459,101 @@ function fitbody_create_order($request) {
             $is_dealer = $is_dealer && $dealer_status === 'approved';
         }
         
-        // Get items from CUSTOM DATABASE CART (not WooCommerce cart)
-        $session_token = fitbody_get_session_token();
-        $user_id = $user && $user->ID > 0 ? $user->ID : null;
-        $cart_items = fitbody_get_cart_items($session_token, $user_id);
-        
-        if (empty($cart_items)) {
-            error_log('Order creation failed: Custom cart is empty');
-            $order->delete(true);
-            return new WP_Error('empty_cart', 'Cart is empty', ['status' => 400]);
-        }
-        
-        error_log('Using custom database cart for order creation - ' . count($cart_items) . ' items');
-        
-        foreach ($cart_items as $cart_item) {
-            $product_id = $cart_item->variation_id ?: $cart_item->product_id;
-            $product = wc_get_product($product_id);
-            
-            if (!$product || !$product->exists()) {
-                error_log("Product not found: ID {$product_id}");
-                continue;
-            }
-            
-            $quantity = intval($cart_item->quantity);
-            
-            // Apply dealer pricing if applicable
-            if ($is_dealer) {
-                $dealer_price = get_post_meta($cart_item->product_id, '_dealer_price', true);
-                if ($dealer_price) {
-                    $product->set_price($dealer_price);
-                }
-            }
-            
-            error_log("Adding product to order: ID {$product_id}, Quantity {$quantity}, Price: {$product->get_price()}");
-            
-            // Add product to order
-            $item_id = $order->add_product($product, $quantity);
-            
-            if ($item_id) {
-                $items_added++;
+        if ($use_cart_contents && $cart && !$cart->is_empty()) {
+            // Use cart contents (which have dealer pricing applied)
+            error_log('Using cart contents for order creation');
+            foreach ($cart->get_cart() as $cart_item_key => $cart_item) {
+                $product = $cart_item['data'];
+                $quantity = $cart_item['quantity'];
                 
-                // Add variation attributes as order item meta
-                if ($cart_item->variation_id && $cart_item->variation_data) {
-                    $variation_data = json_decode($cart_item->variation_data, true);
-                    if (!empty($variation_data)) {
+                if (!$product || !$product->exists()) {
+                    error_log("Product not found in cart: " . $cart_item['product_id']);
+                    continue;
+                }
+                
+                error_log("Adding cart product to order: ID {$cart_item['product_id']}, Quantity {$quantity}, Price: {$product->get_price()}");
+                $item_id = $order->add_product($product, $quantity);
+                
+                if ($item_id) {
+                    $items_added++;
+                    
+                    // The price should already be correct from cart, but ensure dealer pricing is applied
+                    if ($is_dealer && isset($cart_item['dealer_price'])) {
                         $item = $order->get_item($item_id);
-                        foreach ($variation_data as $key => $value) {
-                            $item->add_meta_data($key, $value, true);
+                        if ($item) {
+                            $item->set_subtotal($cart_item['dealer_price'] * $quantity);
+                            $item->set_total($cart_item['dealer_price'] * $quantity);
+                            $item->save();
+                            error_log("Applied dealer pricing to order item: {$cart_item['dealer_price']}");
                         }
-                        $item->save();
-                        error_log("Added variation meta to order item: " . print_r($variation_data, true));
+                    }
+                } else {
+                    error_log("Failed to add cart product {$cart_item['product_id']} to order");
+                }
+            }
+            
+            // Clear the cart after successful order creation
+            $cart->empty_cart();
+        } else {
+            // Fallback: use provided items data
+            error_log('Using provided items data for order creation');
+            foreach ($order_data['items'] as $item_data) {
+                $product_id = intval($item_data['id']);
+                $quantity = intval($item_data['quantity']);
+                
+                if ($product_id <= 0 || $quantity <= 0) {
+                    error_log("Skipping invalid item: ID {$product_id}, Quantity {$quantity}");
+                    continue;
+                }
+                
+                $product = wc_get_product($product_id);
+                if (!$product || !$product->exists()) {
+                    error_log("Product not found: ID {$product_id}");
+                    continue;
+                }
+                
+                // Apply dealer pricing if applicable
+                if ($is_dealer) {
+                    $dealer_price = get_post_meta($product_id, '_dealer_price', true);
+                    if ($dealer_price) {
+                        // Create a custom price for this order item
+                        add_filter('woocommerce_product_get_price', function($price, $product_obj) use ($product_id, $dealer_price) {
+                            if ($product_obj->get_id() == $product_id) {
+                                return $dealer_price;
+                            }
+                            return $price;
+                        }, 10, 2);
+                        
+                        add_filter('woocommerce_product_get_regular_price', function($price, $product_obj) use ($product_id, $dealer_price) {
+                            if ($product_obj->get_id() == $product_id) {
+                                return $dealer_price;
+                            }
+                            return $price;
+                        }, 10, 2);
                     }
                 }
                 
-                // Apply dealer pricing to order item if needed
-                if ($is_dealer && isset($dealer_price)) {
-                    $item = $order->get_item($item_id);
-                    if ($item) {
-                        $item->set_subtotal($dealer_price * $quantity);
-                        $item->set_total($dealer_price * $quantity);
-                        $item->save();
+                error_log("Adding product to order: ID {$product_id}, Quantity {$quantity}");
+                $item_id = $order->add_product($product, $quantity);
+                
+                if ($item_id) {
+                    $items_added++;
+                    
+                    // If dealer pricing was applied, set the custom price on the order item
+                    if ($is_dealer) {
+                        $dealer_price = get_post_meta($product_id, '_dealer_price', true);
+                        if ($dealer_price) {
+                            $item = $order->get_item($item_id);
+                            if ($item) {
+                                $item->set_subtotal($dealer_price * $quantity);
+                                $item->set_total($dealer_price * $quantity);
+                                $item->save();
+                            }
+                        }
                     }
+                } else {
+                    error_log("Failed to add product {$product_id} to order");
                 }
-            } else {
-                error_log("Failed to add product {$product_id} to order");
             }
         }
 
@@ -2058,9 +2603,9 @@ function fitbody_create_order($request) {
         $subtotal = $order->get_subtotal();
         $shipping_cost = 0;
         
-        // Shipping logic: 150 MKD for orders under 3000 MKD, free for orders over 3000 MKD
+        // Shipping logic: 200 MKD for orders under 3000 MKD, free for orders over 3000 MKD
         if ($subtotal < 3000) {
-            $shipping_cost = 150;
+            $shipping_cost = 200;
             
             // Create shipping item
             $shipping_item = new WC_Order_Item_Shipping();
@@ -2101,14 +2646,8 @@ function fitbody_create_order($request) {
         $cart = WC()->cart;
         if ($cart && !$cart->is_empty()) {
             $cart->empty_cart();
-            error_log('WooCommerce cart cleared successfully');
+            error_log('Cart cleared successfully');
         }
-        
-        // Also clear custom database cart
-        $session_token = fitbody_get_session_token();
-        $user_id = get_current_user_id() ?: null;
-        fitbody_clear_cart($session_token, $user_id);
-        error_log('Custom cart cleared successfully');
 
         // Send order confirmation email (optional, might cause issues)
         try {
@@ -3805,7 +4344,7 @@ add_action('rest_api_init', 'fitbody_register_auth_test_endpoint');
  */
 function fitbody_calculate_shipping_cost($subtotal) {
     if ($subtotal < 3000) {
-        return 150;
+        return 200;
     }
     return 0;
 }
@@ -3820,7 +4359,7 @@ function fitbody_get_shipping_info($subtotal) {
         'cost' => $cost,
         'label' => $cost > 0 ? 'Стандардна достава' : 'Бесплатна достава',
         'description' => $cost > 0 ? 
-            'Достава 150 ден. Бесплатна достава за нарачки над 3.000 ден.' : 
+            'Достава 200 ден. Бесплатна достава за нарачки над 3.000 ден.' :
             'Бесплатна достава за нарачки над 3.000 ден.'
     ];
 }
@@ -3984,7 +4523,7 @@ function fitbody_send_whatsapp_order_notification($order_id) {
         $success_count = 0;
         foreach ($all_admin_ids as $chat_id) {
             error_log('Sending to admin chat ID: ' . $chat_id);
-            if (fitbody_send_telegram_to_chat($telegram_bot_token, $chat_id, $message)) {
+            if (fitbody_send_telegram_message($telegram_bot_token, $chat_id, $message)) {
                 $success_count++;
             }
         }
@@ -4034,25 +4573,7 @@ function fitbody_format_telegram_order_message($order) {
         $quantity = $item->get_quantity();
         $total = $item->get_total();
         
-        // Add variation details if available
-        $variation_text = '';
-        if ($item->get_variation_id()) {
-            $variation_data = $item->get_meta_data();
-            $variations = [];
-            foreach ($variation_data as $meta) {
-                $key = $meta->key;
-                $value = $meta->value;
-                // Skip internal meta keys
-                if (strpos($key, '_') !== 0 && !empty($value)) {
-                    $variations[] = $value;
-                }
-            }
-            if (!empty($variations)) {
-                $variation_text = ' (' . implode(', ', $variations) . ')';
-            }
-        }
-        
-        $message .= "• {$product_name}{$variation_text} x{$quantity} - " . number_format($total, 0) . " ден\n";
+        $message .= "• {$product_name} x{$quantity} - " . number_format($total, 0) . " ден\n";
     }
     
     // Shipping
@@ -4076,32 +4597,23 @@ function fitbody_format_telegram_order_message($order) {
         $message .= $order->get_customer_note() . "\n\n";
     }
     
-    $message .= "🌐 Администрација: https://api.fitbody.mk/wp-admin/post.php?post=" . $order->get_id() . "&action=edit";
+    $message .= "🌐 Администрација: https://fitbody.mk/wp-admin/post.php?post=" . $order->get_id() . "&action=edit";
     
     return $message;
 }
 
 /**
- * Send Telegram message (for contact form - uses main chat ID)
+ * Send Telegram message
  */
-function fitbody_send_telegram_message($message) {
-    // Use FitBody's Telegram settings (same as order notifications)
-    $bot_token = get_option('fitbody_telegram_bot_token', '');
-    $chat_id = get_option('fitbody_telegram_chat_id', '');
+function fitbody_send_telegram_message($bot_token, $chat_id, $message) {
+    error_log('=== TELEGRAM MESSAGE SEND DEBUG ===');
+    error_log('Bot token length: ' . strlen($bot_token));
+    error_log('Chat ID: ' . $chat_id);
+    error_log('Message length: ' . strlen($message));
     
-    if (empty($bot_token) || empty($chat_id)) {
-        error_log('Telegram credentials not configured. Contact form will only send email.');
-        return false;
-    }
-    
-    return fitbody_send_telegram_to_chat($bot_token, $chat_id, $message);
-}
-
-/**
- * Send Telegram message to specific chat (for order notifications - multiple admins)
- */
-function fitbody_send_telegram_to_chat($bot_token, $chat_id, $message) {
     $url = "https://api.telegram.org/bot{$bot_token}/sendMessage";
+    
+    error_log('API URL: ' . $url);
     
     $data = [
         'chat_id' => $chat_id,
@@ -4110,29 +4622,41 @@ function fitbody_send_telegram_to_chat($bot_token, $chat_id, $message) {
         'disable_web_page_preview' => true
     ];
     
+    error_log('Sending to Telegram API...');
+    
     $response = wp_remote_post($url, [
         'body' => $data,
-        'timeout' => 15
+        'timeout' => 15,
+        'headers' => [
+            'Content-Type' => 'application/x-www-form-urlencoded'
+        ]
     ]);
     
     if (is_wp_error($response)) {
-        error_log('Telegram API error: ' . $response->get_error_message());
+        error_log('Telegram API request error: ' . $response->get_error_message());
         return false;
     }
     
     $response_code = wp_remote_retrieve_response_code($response);
+    $response_body = wp_remote_retrieve_body($response);
+    
+    error_log('Telegram API response code: ' . $response_code);
+    error_log('Telegram API response body: ' . $response_body);
     
     if ($response_code === 200) {
-        $result = json_decode(wp_remote_retrieve_body($response), true);
+        $result = json_decode($response_body, true);
         if (isset($result['ok']) && $result['ok'] === true) {
+            error_log('✅ Telegram notification sent successfully to chat ID: ' . $chat_id);
             return true;
+        } else {
+            error_log('Telegram API error: ' . $response_body);
+            return false;
         }
+    } else {
+        error_log('Telegram HTTP error ' . $response_code . ': ' . $response_body);
+        return false;
     }
-    
-    error_log('Telegram send failed with code: ' . $response_code);
-    return false;
 }
-
 
 /**
  * Hook into order creation to send Telegram notification
@@ -5026,17 +5550,8 @@ add_action('manage_product_posts_custom_column', 'fitbody_show_language_column_c
 
 /**
  * Register multilingual blog endpoints
- * IMPORTANT: This must run early to ensure endpoints are available
  */
 function fitbody_register_blog_multilang_endpoints() {
-    // Ensure we're in the right context
-    if (!function_exists('register_rest_route')) {
-        error_log('Blog endpoints: register_rest_route not available');
-        return;
-    }
-    
-    error_log('Registering blog endpoints...');
-    
     // Blog posts endpoint with language support
     register_rest_route('fitbody/v1', '/blog/posts', [
         [
@@ -5147,46 +5662,17 @@ function fitbody_register_blog_multilang_endpoints() {
         ],
     ]);
 }
-add_action('rest_api_init', 'fitbody_register_blog_multilang_endpoints', 10);
-
-/**
- * Ensure blog endpoints are registered and permalinks are flushed if needed
- * This runs on theme activation and periodically checks if endpoints are working
- */
-function fitbody_ensure_blog_endpoints() {
-    // Check if we need to flush permalinks
-    $endpoints_flushed = get_option('fitbody_blog_endpoints_flushed', false);
-    
-    if (!$endpoints_flushed) {
-        error_log('Flushing permalinks to register blog endpoints...');
-        flush_rewrite_rules();
-        update_option('fitbody_blog_endpoints_flushed', true);
-    }
-}
-add_action('after_switch_theme', 'fitbody_ensure_blog_endpoints');
-add_action('admin_init', 'fitbody_ensure_blog_endpoints');
-
-/**
- * Reset the flush flag when needed (e.g., after theme update)
- */
-function fitbody_reset_endpoints_flag() {
-    delete_option('fitbody_blog_endpoints_flushed');
-}
-register_activation_hook(__FILE__, 'fitbody_reset_endpoints_flag');
+add_action('rest_api_init', 'fitbody_register_blog_multilang_endpoints', 25);
 
 /**
  * Get blog posts with multilingual support
  */
 function fitbody_get_blog_posts_multilang($request) {
-    error_log('Blog posts endpoint called');
-    
     $lang = $request->get_param('lang') ?: 'mk';
     $per_page = $request->get_param('per_page') ?: 10;
     $page = $request->get_param('page') ?: 1;
     $search = $request->get_param('search');
     $categories = $request->get_param('categories');
-    
-    error_log('Blog posts params: lang=' . $lang . ', per_page=' . $per_page . ', page=' . $page . ', search=' . $search . ', categories=' . $categories);
 
     $args = [
         'post_type' => 'post',
@@ -5969,67 +6455,3 @@ function fitbody_save_category_multilang_fields($term_id) {
 }
 add_action('edited_category', 'fitbody_save_category_multilang_fields');
 add_action('created_category', 'fitbody_save_category_multilang_fields');
-
-
-/**
- * Handle contact form submission
- * Sends notification to Telegram and email
- */
-function fitbody_handle_contact_form($request) {
-    // Get form data
-    $name = sanitize_text_field($request->get_param('name'));
-    $email = sanitize_email($request->get_param('email'));
-    $phone = sanitize_text_field($request->get_param('phone'));
-    $subject = sanitize_text_field($request->get_param('subject'));
-    $message = sanitize_textarea_field($request->get_param('message'));
-    
-    // Validate required fields
-    if (empty($name) || empty($email) || empty($message)) {
-        return new WP_Error('missing_fields', 'Name, email, and message are required', ['status' => 400]);
-    }
-    
-    // Validate email
-    if (!is_email($email)) {
-        return new WP_Error('invalid_email', 'Invalid email address', ['status' => 400]);
-    }
-    
-    // Prepare message for Telegram
-    $telegram_message = "🔔 *Нова порака од контакт форма*\n\n";
-    $telegram_message .= "👤 *Име:* " . $name . "\n";
-    $telegram_message .= "📧 *Email:* " . $email . "\n";
-    
-    if (!empty($phone)) {
-        $telegram_message .= "📱 *Телефон:* " . $phone . "\n";
-    }
-    
-    if (!empty($subject)) {
-        $telegram_message .= "📋 *Тема:* " . $subject . "\n";
-    }
-    
-    $telegram_message .= "\n💬 *Порака:*\n" . $message;
-    
-    // Send to Telegram
-    $telegram_sent = fitbody_send_telegram_message($telegram_message);
-    
-    // Send email notification
-    $to = get_option('admin_email', 'manevdusko@gmail.com');
-    $email_subject = 'Нова порака од контакт форма - ' . ($subject ?: 'Општо прашање');
-    $email_message = "Име: {$name}\n";
-    $email_message .= "Email: {$email}\n";
-    $email_message .= "Телефон: {$phone}\n";
-    $email_message .= "Тема: {$subject}\n\n";
-    $email_message .= "Порака:\n{$message}\n";
-    
-    $headers = ['Content-Type: text/plain; charset=UTF-8'];
-    $email_sent = wp_mail($to, $email_subject, $email_message, $headers);
-    
-    // Log submission
-    error_log('Contact form submission: ' . $name . ' (' . $email . ')');
-    
-    return rest_ensure_response([
-        'success' => true,
-        'message' => 'Вашата порака е успешно испратена',
-        'telegram_sent' => $telegram_sent,
-        'email_sent' => $email_sent,
-    ]);
-}

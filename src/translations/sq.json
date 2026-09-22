@@ -480,7 +480,7 @@
       "company": "Kompania",
       "deliveryInfo": "Informacioni i dërgesës",
       "deliveryDescription": "Dërgesa bëhet me shërbim kargo në të gjithë Maqedoninë.",
-      "deliveryPrice": "Çmimi i dërgesës: 150 den për porosi deri në 3,000 den. Dërgesa falas për porosi mbi 3,000 den.",
+      "deliveryPrice": "Çmimi i dërgesës: 200 den për porosi deri në 3,000 den. Dërgesa falas për porosi mbi 3,000 den.",
       "paymentMethod": "Pagesa: Pagesa bëhet kur merrni porosinë.",
       "confirmOrder": "KONFIRMO POROSINË",
       "paymentOnDelivery": "Pagesa me dorëzim",

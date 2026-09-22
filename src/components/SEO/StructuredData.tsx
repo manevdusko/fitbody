@@ -189,7 +189,7 @@ export const ProductSchema = ({ product }: ProductSchemaProps) => {
         '@type': 'OfferShippingDetails',
         shippingRate: {
           '@type': 'MonetaryAmount',
-          value: '150',
+          value: '200',
           currency: 'MKD'
         },
         deliveryTime: {

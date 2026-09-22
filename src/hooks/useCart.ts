@@ -19,10 +19,10 @@ const calculateLocalShipping = (subtotal: number) => {
   const validSubtotal = isNaN(numericSubtotal) ? 0 : numericSubtotal;
   
   const result = {
-    cost: validSubtotal < 3000 ? 150 : 0,
+    cost: validSubtotal < 3000 ? 200 : 0,
     label: validSubtotal < 3000 ? 'Стандардна достава' : 'Бесплатна достава',
-    description: validSubtotal < 3000 ? 
-      'Достава 150 ден. Бесплатна достава за нарачки над 3.000 ден.' : 
+    description: validSubtotal < 3000 ?
+      'Достава 200 ден. Бесплатна достава за нарачки над 3.000 ден.' :
       'Бесплатна достава за нарачки над 3.000 ден.'
   };
   
