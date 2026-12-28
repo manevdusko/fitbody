@@ -7,7 +7,9 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useCart } from '@/contexts/CartContext';
 import { useNotifications } from '@/components/Notifications/NotificationSystem';
 import { dealerApi } from '@/utils/api';
-import { Product } from '@/types';
+import { FilterState, Product } from '@/types';
+import ProductFilters from '@/components/Product/ProductFilters';
+import { useProductCategories } from '@/hooks/useProductCategories';
 import { useRouter } from 'next/router';
 import { useLanguage } from '@/contexts/LanguageContext';
 
@@ -21,8 +23,14 @@ const DealerDashboard: React.FC = () => {
   // Products state
   const [products, setProducts] = useState<Product[]>([]);
   const [productsLoading, setProductsLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('');
+  const [filters, setFilters] = useState<FilterState>({
+    categories: [],
+    priceRange: [0, 10000],
+    goals: [],
+    search: '',
+  });
+  const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const categories = useProductCategories();
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [showDealerOnly, setShowDealerOnly] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
@@ -39,7 +47,12 @@ const DealerDashboard: React.FC = () => {
     if (user && user.is_dealer && user.dealer_status === 'approved') {
       loadProducts();
     }
-  }, [user, currentPage, searchTerm, selectedCategory, showDealerOnly]);
+  }, [user, currentPage, filters, showDealerOnly]);
+
+  const handleFiltersChange = (newFilters: FilterState) => {
+    setFilters(newFilters);
+    setCurrentPage(1);
+  };
 
   const loadProducts = async () => {
     try {
@@ -47,8 +60,8 @@ const DealerDashboard: React.FC = () => {
       const response = await dealerApi.getProducts({
         page: currentPage,
         per_page: 12,
-        search: searchTerm || undefined,
-        category: selectedCategory ? parseInt(selectedCategory) : undefined,
+        search: filters.search || undefined,
+        category: filters.categories.join(',') || undefined,
         dealer_only: showDealerOnly,
       });
       
@@ -190,7 +203,7 @@ const DealerDashboard: React.FC = () => {
                 transition={{ delay: 0.2 }}
                 className="bg-gray-900 rounded-lg p-6 border border-gray-800 mb-8"
               >
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
                   {/* Search */}
                   <div>
                     <label className="block text-white font-medium mb-2">{t('common.search')}</label>
@@ -198,28 +211,12 @@ const DealerDashboard: React.FC = () => {
                       <FiSearch className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={20} />
                       <input
                         type="text"
-                        value={searchTerm}
-                        onChange={(e) => setSearchTerm(e.target.value)}
+                        value={filters.search}
+                        onChange={(e) => handleFiltersChange({ ...filters, search: e.target.value })}
                         placeholder={t('common.searchProducts')}
                         className="w-full bg-gray-800 border border-gray-600 rounded-lg pl-10 pr-4 py-3 text-white focus:outline-none focus:border-blue-500"
                       />
                     </div>
-                  </div>
-
-                  {/* Category Filter */}
-                  <div>
-                    <label className="block text-white font-medium mb-2">{t('common.category')}</label>
-                    <select
-                      value={selectedCategory}
-                      onChange={(e) => setSelectedCategory(e.target.value)}
-                      className="w-full bg-gray-800 border border-gray-600 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-blue-500"
-                    >
-                      <option value="">{t('common.allCategories')}</option>
-                      <option value="1">{t('common.proteins')}</option>
-                      <option value="2">{t('common.creatine')}</option>
-                      <option value="3">{t('common.vitamins')}</option>
-                      <option value="4">{t('common.aminoAcids')}</option>
-                    </select>
                   </div>
 
                   {/* Dealer Only Toggle */}
@@ -229,7 +226,10 @@ const DealerDashboard: React.FC = () => {
                       <input
                         type="checkbox"
                         checked={showDealerOnly}
-                        onChange={(e) => setShowDealerOnly(e.target.checked)}
+                        onChange={(e) => {
+                          setShowDealerOnly(e.target.checked);
+                          setCurrentPage(1);
+                        }}
                         className="w-4 h-4 text-blue-500 bg-gray-700 border-gray-600 rounded focus:ring-blue-500"
                       />
                       <span className="text-white">{t('common.exclusiveOnly')}</span>
@@ -265,7 +265,19 @@ const DealerDashboard: React.FC = () => {
                 </div>
               </motion.div>
 
+              <div className="flex flex-col lg:flex-row gap-8">
+              <div className="lg:w-64 flex-shrink-0">
+                <ProductFilters
+                  filters={filters}
+                  onFiltersChange={handleFiltersChange}
+                  categories={categories}
+                  isOpen={isFilterOpen}
+                  onToggle={() => setIsFilterOpen(!isFilterOpen)}
+                />
+              </div>
+
               {/* Products */}
+              <div className="flex-1 min-w-0">
               {productsLoading ? (
                 <div className="flex items-center justify-center py-20">
                   <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500"></div>
@@ -283,7 +295,7 @@ const DealerDashboard: React.FC = () => {
               ) : (
                 <>
                   {viewMode === 'grid' ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                       {products.map((product, index) => (
                         <motion.div
                           key={product.id}
@@ -453,6 +465,8 @@ const DealerDashboard: React.FC = () => {
                   )}
                 </>
               )}
+              </div>
+              </div>
             </>
           )}
 

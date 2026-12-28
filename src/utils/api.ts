@@ -174,7 +174,8 @@ const handleApiError = (error: unknown, context: string): never => {
 export interface ProductsQueryParams {
   page?: number;
   per_page?: number;
-  category?: number;
+  /** One category ID, or several separated by commas */
+  category?: number | string;
   search?: string;
   min_price?: number;
   max_price?: number;

@@ -2238,7 +2238,7 @@ function fitbody_get_active_promotion_price($product_id) {
 }
 
 /**
- * Get the dealer price: the manual one if set, otherwise the regular price minus the dealer discount
+ * Get the dealer price: the manual one if set, otherwise the current sale or regular price minus the dealer discount
  */
 function fitbody_get_dealer_price($product) {
     if (!$product) {
@@ -2259,15 +2259,15 @@ function fitbody_get_dealer_price($product) {
         return (string) $manual_price;
     }
 
-    $regular_price = (float) $product->get_regular_price();
-    if ($regular_price <= 0) {
+    // Not get_price(): the cart hooks overwrite it with the dealer price, which would apply the discount twice.
+    $base_price = (float) ($product->is_on_sale() ? $product->get_sale_price() : $product->get_regular_price());
+    if ($base_price <= 0) {
         return null;
     }
 
-    // A dealer must never pay more than a regular customer during a sale or promotion.
+    // A dealer must never pay more than a regular customer during a promotion.
     $prices = array_filter([
-        round($regular_price * (100 - FITBODY_DEALER_DISCOUNT_PERCENT) / 100),
-        (float) $product->get_price(),
+        round($base_price * (100 - FITBODY_DEALER_DISCOUNT_PERCENT) / 100),
         fitbody_get_active_promotion_price($product->get_id()),
     ]);
 
