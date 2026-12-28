@@ -18,6 +18,7 @@ const ProductCard: React.FC<ProductCardProps> = ({ product, index = 0 }) => {
   const [isHovered, setIsHovered] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
   const { user } = useAuth();
+  const isApprovedDealer = user?.is_dealer && user.dealer_status === 'approved';
   const { addToCart, isLoading } = useCart();
   const { t, currentLanguage } = useLanguage();
   const { showCartSuccess, showError, clearAllNotifications } = useNotifications();
@@ -51,7 +52,7 @@ const ProductCard: React.FC<ProductCardProps> = ({ product, index = 0 }) => {
       // Get all valid prices from variations
       const prices = product.variations!
         .map(variation => {
-          if (user?.is_dealer && variation.dealer_price) {
+          if (isApprovedDealer && variation.dealer_price) {
             return parseFloat(variation.dealer_price);
           }
           return parseFloat(variation.price || '0');
@@ -60,7 +61,7 @@ const ProductCard: React.FC<ProductCardProps> = ({ product, index = 0 }) => {
       
       if (prices.length === 0) {
         // Fallback to main product price if no variation prices
-        const fallbackPrice = user?.is_dealer && product.dealer_price 
+        const fallbackPrice = isApprovedDealer && product.dealer_price 
           ? product.dealer_price 
           : (product.is_promotion && product.promotion_price ? product.promotion_price : product.price);
         return {
@@ -87,7 +88,7 @@ const ProductCard: React.FC<ProductCardProps> = ({ product, index = 0 }) => {
       }
     } else {
       // Simple product - use existing logic
-      const displayPrice = user?.is_dealer && product.dealer_price 
+      const displayPrice = isApprovedDealer && product.dealer_price 
         ? product.dealer_price 
         : (product.is_promotion && product.promotion_price ? product.promotion_price : product.price);
       
@@ -110,7 +111,7 @@ const ProductCard: React.FC<ProductCardProps> = ({ product, index = 0 }) => {
       
       const currentPrices = product.variations!
         .map(variation => {
-          if (user?.is_dealer && variation.dealer_price) {
+          if (isApprovedDealer && variation.dealer_price) {
             return parseFloat(variation.dealer_price);
           }
           return parseFloat(variation.price || '0');
@@ -134,7 +135,7 @@ const ProductCard: React.FC<ProductCardProps> = ({ product, index = 0 }) => {
       return null;
     } else {
       // Simple product - use existing logic
-      return user?.is_dealer && product.dealer_price 
+      return isApprovedDealer && product.dealer_price 
         ? product.regular_price 
         : (product.is_promotion && product.promotion_price ? product.price : (product.sale_price ? product.regular_price : null));
     }
@@ -219,7 +220,7 @@ const ProductCard: React.FC<ProductCardProps> = ({ product, index = 0 }) => {
           )}
 
           {/* Dealer Badge */}
-          {user?.is_dealer && product.dealer_price && (
+          {isApprovedDealer && product.dealer_price && (
             <motion.div
               initial={{ scale: 0 }}
               animate={{ scale: 1 }}

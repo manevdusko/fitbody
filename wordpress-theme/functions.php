@@ -741,7 +741,7 @@ function fitbody_proxy_woocommerce_products($request) {
     // Format products for API response
     $formatted_products = [];
     foreach ($products as $product) {
-        $dealer_price = get_post_meta($product->get_id(), '_dealer_price', true);
+        $dealer_price = fitbody_get_dealer_price($product);
         $is_dealer_only = get_post_meta($product->get_id(), '_dealer_only', true) === 'yes';
         
         // Get promotion data
@@ -819,7 +819,7 @@ function fitbody_proxy_woocommerce_products($request) {
                     $variation_image_id = $variation->get_image_id();
                     
                     // Get dealer price for this variation
-                    $variation_dealer_price = get_post_meta($variation_id, '_dealer_price', true);
+                    $variation_dealer_price = fitbody_get_dealer_price($variation);
                     
                     $variation_data = [
                         'id' => $variation->get_id(),
@@ -891,7 +891,7 @@ function fitbody_proxy_woocommerce_product($request) {
     }
 
     // Format product for API response
-    $dealer_price = get_post_meta($product->get_id(), '_dealer_price', true);
+    $dealer_price = fitbody_get_dealer_price($product);
     $is_dealer_only = get_post_meta($product->get_id(), '_dealer_only', true) === 'yes';
     
     // Get promotion data
@@ -1058,7 +1058,7 @@ function fitbody_get_promotions($request) {
     // Format products for API response
     $formatted_products = [];
     foreach ($products as $product) {
-        $dealer_price = get_post_meta($product->get_id(), '_dealer_price', true);
+        $dealer_price = fitbody_get_dealer_price($product);
         $is_dealer_only = get_post_meta($product->get_id(), '_dealer_only', true) === 'yes';
         
         // Get promotion data
@@ -1259,7 +1259,7 @@ function fitbody_proxy_woocommerce_product_by_slug($request) {
     error_log('Product image ID: ' . $product->get_image_id());
 
     // Format product for API response
-    $dealer_price = get_post_meta($product->get_id(), '_dealer_price', true);
+    $dealer_price = fitbody_get_dealer_price($product);
     $is_dealer_only = get_post_meta($product->get_id(), '_dealer_only', true) === 'yes';
     
     // Get promotion data
@@ -1341,7 +1341,7 @@ function fitbody_proxy_woocommerce_product_by_slug($request) {
                 $variation_image_id = $variation->get_image_id();
                 
                 // Get dealer price for this variation
-                $variation_dealer_price = get_post_meta($variation_id, '_dealer_price', true);
+                $variation_dealer_price = fitbody_get_dealer_price($variation);
                 
                 $variation_data = [
                     'id' => $variation->get_id(),
@@ -1500,7 +1500,7 @@ function fitbody_get_featured_products($request) {
     // Format products for API response
     $formatted_products = [];
     foreach ($products as $product) {
-        $dealer_price = get_post_meta($product->get_id(), '_dealer_price', true);
+        $dealer_price = fitbody_get_dealer_price($product);
         $is_dealer_only = get_post_meta($product->get_id(), '_dealer_only', true) === 'yes';
         $featured_order = get_post_meta($product->get_id(), '_featured_order', true);
         
@@ -1580,7 +1580,7 @@ function fitbody_get_featured_products($request) {
                     $variation_image_id = $variation->get_image_id();
                     
                     // Get dealer price for this variation
-                    $variation_dealer_price = get_post_meta($variation_id, '_dealer_price', true);
+                    $variation_dealer_price = fitbody_get_dealer_price($variation);
                     
                     $variation_data = [
                         'id' => $variation->get_id(),
@@ -1970,11 +1970,9 @@ function fitbody_create_order($request) {
             $quantity = intval($cart_item->quantity);
             
             // Apply dealer pricing if applicable
-            if ($is_dealer) {
-                $dealer_price = get_post_meta($cart_item->product_id, '_dealer_price', true);
-                if ($dealer_price) {
-                    $product->set_price($dealer_price);
-                }
+            $dealer_price = $is_dealer ? fitbody_get_dealer_price($product) : null;
+            if ($dealer_price) {
+                $product->set_price($dealer_price);
             }
             
             error_log("Adding product to order: ID {$product_id}, Quantity {$quantity}, Price: {$product->get_price()}");
@@ -1999,7 +1997,7 @@ function fitbody_create_order($request) {
                 }
                 
                 // Apply dealer pricing to order item if needed
-                if ($is_dealer && isset($dealer_price)) {
+                if ($dealer_price) {
                     $item = $order->get_item($item_id);
                     if ($item) {
                         $item->set_subtotal($dealer_price * $quantity);
@@ -2218,6 +2216,64 @@ function fitbody_save_dealer_fields($user_id) {
 add_action('personal_options_update', 'fitbody_save_dealer_fields');
 add_action('edit_user_profile_update', 'fitbody_save_dealer_fields');
 
+define('FITBODY_DEALER_DISCOUNT_PERCENT', 15);
+
+/**
+ * Get the promotion price of a product if its promotion is currently active
+ */
+function fitbody_get_active_promotion_price($product_id) {
+    $price = get_post_meta($product_id, '_promotion_price', true);
+    if (get_post_meta($product_id, '_is_promotion', true) !== 'yes' || !is_numeric($price) || $price <= 0) {
+        return null;
+    }
+
+    $today = current_time('Y-m-d');
+    $start_date = get_post_meta($product_id, '_promotion_start_date', true);
+    $end_date = get_post_meta($product_id, '_promotion_end_date', true);
+    if (($start_date && $today < $start_date) || ($end_date && $today > $end_date)) {
+        return null;
+    }
+
+    return (float) $price;
+}
+
+/**
+ * Get the dealer price: the manual one if set, otherwise the regular price minus the dealer discount
+ */
+function fitbody_get_dealer_price($product) {
+    if (!$product) {
+        return null;
+    }
+
+    // Variable products have no price of their own, so they show their cheapest variation.
+    if ($product->is_type('variable')) {
+        $prices = array_filter(array_map(function($variation_id) {
+            return fitbody_get_dealer_price(wc_get_product($variation_id));
+        }, $product->get_children()));
+
+        return $prices ? (string) min($prices) : null;
+    }
+
+    $manual_price = get_post_meta($product->get_id(), '_dealer_price', true);
+    if (is_numeric($manual_price) && $manual_price > 0) {
+        return (string) $manual_price;
+    }
+
+    $regular_price = (float) $product->get_regular_price();
+    if ($regular_price <= 0) {
+        return null;
+    }
+
+    // A dealer must never pay more than a regular customer during a sale or promotion.
+    $prices = array_filter([
+        round($regular_price * (100 - FITBODY_DEALER_DISCOUNT_PERCENT) / 100),
+        (float) $product->get_price(),
+        fitbody_get_active_promotion_price($product->get_id()),
+    ]);
+
+    return $prices ? (string) min($prices) : null;
+}
+
 /**
  * Add dealer price field to products
  */
@@ -2231,7 +2287,7 @@ function fitbody_add_dealer_price_field() {
         'label' => 'Dealer Price (MKD)',
         'placeholder' => 'Enter dealer price',
         'desc_tip' => true,
-        'description' => 'Special price for approved dealers',
+        'description' => 'Special price for approved dealers. Leave empty for the automatic ' . FITBODY_DEALER_DISCOUNT_PERCENT . '% discount.',
         'type' => 'number',
         'custom_attributes' => array(
             'step' => '0.01',
@@ -2360,7 +2416,7 @@ function fitbody_add_variation_dealer_price_field($loop, $variation_data, $varia
         'label' => 'Dealer Price',
         'placeholder' => 'Enter dealer price',
         'desc_tip' => true,
-        'description' => 'Special price for dealers (optional)',
+        'description' => 'Special price for dealers. Leave empty for the automatic ' . FITBODY_DEALER_DISCOUNT_PERCENT . '% discount.',
         'value' => $dealer_price,
         'wrapper_class' => 'form-row form-row-first',
     ));
@@ -2783,7 +2839,7 @@ function fitbody_get_dealer_products($request) {
     // Format products for API response
     $formatted_products = [];
     foreach ($products as $product) {
-        $dealer_price = get_post_meta($product->get_id(), '_dealer_price', true);
+        $dealer_price = fitbody_get_dealer_price($product);
         $is_dealer_only = get_post_meta($product->get_id(), '_dealer_only', true) === 'yes';
         
         // For dealer products endpoint, show products based on authentication status
@@ -3253,9 +3309,8 @@ function fitbody_apply_dealer_pricing_to_order($order_id) {
     
     // Update order items with dealer pricing
     foreach ($order->get_items() as $item_id => $item) {
-        $product_id = $item->get_product_id();
-        $dealer_price = get_post_meta($product_id, '_dealer_price', true);
-        
+        $dealer_price = fitbody_get_dealer_price($item->get_product());
+
         if ($dealer_price) {
             $quantity = $item->get_quantity();
             $item->set_subtotal($dealer_price * $quantity);
@@ -3516,8 +3571,8 @@ function fitbody_apply_dealer_pricing_to_cart($cart) {
     // Loop through cart items and apply dealer pricing
     foreach ($cart->get_cart() as $cart_item_key => $cart_item) {
         $product_id = $cart_item['product_id'];
-        $dealer_price = get_post_meta($product_id, '_dealer_price', true);
-        
+        $dealer_price = fitbody_get_dealer_price($cart_item['data']);
+
         error_log('Product ' . $product_id . ' - dealer_price: ' . ($dealer_price ?: 'none'));
         
         if ($dealer_price && $dealer_price > 0) {
@@ -3568,7 +3623,7 @@ function fitbody_add_dealer_price_to_cart_item($cart_item_data, $product_id, $va
     $dealer_status = get_user_meta($user->ID, 'dealer_status', true);
     
     if ($is_dealer && $dealer_status === 'approved') {
-        $dealer_price = get_post_meta($product_id, '_dealer_price', true);
+        $dealer_price = fitbody_get_dealer_price(wc_get_product($variation_id ?: $product_id));
         if ($dealer_price && $dealer_price > 0) {
             $cart_item_data['dealer_price'] = $dealer_price;
             $cart_item_data['is_dealer_item'] = true;

@@ -163,7 +163,7 @@ function fitbody_format_cart_response($session_token, $user_id = null) {
         // Get price
         $price = $product->get_price();
         if ($is_dealer) {
-            $dealer_price = get_post_meta($item->product_id, '_dealer_price', true);
+            $dealer_price = fitbody_get_dealer_price($product);
             if ($dealer_price) $price = $dealer_price;
         }
         

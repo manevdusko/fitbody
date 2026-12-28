@@ -127,6 +127,7 @@ const ProductDetailPage: React.FC = () => {
   }, [selectedVariation, product, selectedAttributes]);
   
   const { user } = useAuth();
+  const isApprovedDealer = user?.is_dealer && user.dealer_status === 'approved';
   const { addToCart, isLoading } = useCart();
   const { showCartSuccess, showError, clearAllNotifications } = useNotifications();
 
@@ -226,15 +227,15 @@ const ProductDetailPage: React.FC = () => {
   const getCurrentPrice = () => {
     if (currentVariation) {
       // For variations, check if user is dealer and variation has dealer price
-      if (user?.is_dealer && currentVariation.dealer_price) {
+      if (isApprovedDealer && currentVariation.dealer_price) {
         return currentVariation.dealer_price;
       }
       // Otherwise use variation price or fallback to main product dealer price
       return currentVariation.price || 
-             (user?.is_dealer && product.dealer_price ? product.dealer_price : product.price);
+             (isApprovedDealer && product.dealer_price ? product.dealer_price : product.price);
     }
     
-    return user?.is_dealer && product.dealer_price 
+    return isApprovedDealer && product.dealer_price 
       ? product.dealer_price 
       : (product.is_promotion && product.promotion_price ? product.promotion_price : product.price);
   };
@@ -242,13 +243,13 @@ const ProductDetailPage: React.FC = () => {
   const getOriginalPrice = () => {
     if (currentVariation) {
       // For variations, show regular price unless dealer has special pricing
-      if (user?.is_dealer && currentVariation.dealer_price) {
+      if (isApprovedDealer && currentVariation.dealer_price) {
         return currentVariation.regular_price;
       }
       return currentVariation.regular_price || product.regular_price;
     }
     
-    return user?.is_dealer && product.dealer_price 
+    return isApprovedDealer && product.dealer_price 
       ? product.regular_price 
       : (product.is_promotion && product.promotion_price ? product.price : (product.sale_price ? product.regular_price : null));
   };
@@ -518,7 +519,7 @@ const ProductDetailPage: React.FC = () => {
                     -{discountPercentage}% {t('products.discount').toUpperCase()}
                   </span>
                 )}
-                {(user?.is_dealer && (product.dealer_price || (currentVariation?.dealer_price))) && (
+                {(isApprovedDealer && (product.dealer_price || (currentVariation?.dealer_price))) && (
                   <span className="bg-orange-500 text-white px-3 py-1 rounded-full text-xs font-bold shadow-lg">
                     {t('products.specialPrice').toUpperCase()}
                   </span>

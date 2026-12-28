@@ -328,7 +328,7 @@ const DealerDashboard: React.FC = () => {
                                       MKD {parseFloat(product.dealer_price).toLocaleString()}
                                     </span>
                                     <span className="text-gray-500 line-through text-sm ml-2">
-                                      MKD {parseFloat(product.regular_price).toLocaleString()}
+                                      MKD {parseFloat(product.regular_price || product.price).toLocaleString()}
                                     </span>
                                   </div>
                                 ) : (
@@ -396,7 +396,7 @@ const DealerDashboard: React.FC = () => {
                                           MKD {parseFloat(product.dealer_price).toLocaleString()}
                                         </span>
                                         <span className="text-gray-500 line-through text-sm ml-2">
-                                          MKD {parseFloat(product.regular_price).toLocaleString()}
+                                          MKD {parseFloat(product.regular_price || product.price).toLocaleString()}
                                         </span>
                                       </div>
                                     ) : (
