@@ -8,6 +8,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useCart } from '@/contexts/CartContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useNotifications } from '@/components/Notifications/NotificationSystem';
+import StockStatusLabel from '@/components/Product/StockStatusLabel';
 
 interface ProductCardProps {
   product: Product;
@@ -308,15 +309,7 @@ const ProductCard: React.FC<ProductCardProps> = ({ product, index = 0 }) => {
               </div>
               
               {/* Stock Status */}
-              <div className="text-xs">
-                {product.stock_status === 'instock' ? (
-                  <span className="text-green-400">{t('products.inStock')}</span>
-                ) : product.stock_status === 'outofstock' ? (
-                  <span className="text-red-400">{t('products.outOfStock')}</span>
-                ) : (
-                  <span className="text-yellow-400">{t('products.onOrder')}</span>
-                )}
-              </div>
+              <StockStatusLabel status={product.stock_status} />
             </div>
           </div>
         </div>

@@ -114,6 +114,7 @@ const ProductFilters: React.FC<ProductFiltersProps> = ({
       priceRange: [0, 10000],
       goals: [],
       search: '',
+      inStockOnly: false,
     });
   };
 
@@ -121,6 +122,7 @@ const ProductFilters: React.FC<ProductFiltersProps> = ({
     filters.categories.length + 
     filters.goals.length + 
     (filters.search ? 1 : 0) +
+    (filters.inStockOnly ? 1 : 0) +
     (filters.priceRange[0] > 0 || filters.priceRange[1] < 10000 ? 1 : 0);
 
   // Don't render until mounted to avoid hydration mismatch
@@ -197,6 +199,17 @@ const ProductFilters: React.FC<ProductFiltersProps> = ({
                 </button>
               </div>
             </div>
+
+            {/* Availability */}
+            <label className="flex items-center space-x-2 cursor-pointer group mb-6">
+              <input
+                type="checkbox"
+                checked={!!filters.inStockOnly}
+                onChange={(e) => onFiltersChange({ ...filters, inStockOnly: e.target.checked })}
+                className="w-4 h-4 text-orange-500 bg-gray-800 border-gray-600 rounded focus:ring-orange-500 focus:ring-2"
+              />
+              <span className="font-medium text-white">{t('products.inStockOnly')}</span>
+            </label>
 
             {/* Categories */}
             <div className="mb-6">

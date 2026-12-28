@@ -709,6 +709,10 @@ function fitbody_proxy_woocommerce_products($request) {
         $args['max_price'] = $max_price;
     }
 
+    if ($request->get_param('stock_status') === 'instock') {
+        $args['stock_status'] = 'instock';
+    }
+
     error_log('WooCommerce query args: ' . print_r($args, true));
 
     // Get products
@@ -2829,6 +2833,10 @@ function fitbody_get_dealer_products($request) {
                 ]
             ];
         }
+    }
+
+    if ($request->get_param('stock_status') === 'instock') {
+        $args['stock_status'] = 'instock';
     }
 
     // Get products

@@ -9,7 +9,7 @@
 
 import axios, { AxiosError, AxiosInstance } from 'axios';
 import Cookies from 'js-cookie';
-import { Product, PaginationMeta, User, Cart } from '@/types';
+import { Product, PaginationMeta, User, Cart, StockStatus } from '@/types';
 
 // =============================================================================
 // CONFIGURATION
@@ -176,6 +176,7 @@ export interface ProductsQueryParams {
   per_page?: number;
   /** One category ID, or several separated by commas */
   category?: number | string;
+  stock_status?: StockStatus;
   search?: string;
   min_price?: number;
   max_price?: number;

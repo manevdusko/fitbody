@@ -255,6 +255,7 @@ export interface FilterState {
   readonly priceRange: PriceRange;
   readonly goals: readonly string[];
   readonly search: string;
+  readonly inStockOnly?: boolean;
 }
 
 // =============================================================================

@@ -9,6 +9,7 @@ import { useNotifications } from '@/components/Notifications/NotificationSystem'
 import { dealerApi } from '@/utils/api';
 import { FilterState, Product } from '@/types';
 import ProductFilters from '@/components/Product/ProductFilters';
+import StockStatusLabel from '@/components/Product/StockStatusLabel';
 import { useProductCategories } from '@/hooks/useProductCategories';
 import { useRouter } from 'next/router';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -62,6 +63,7 @@ const DealerDashboard: React.FC = () => {
         per_page: 12,
         search: filters.search || undefined,
         category: filters.categories.join(',') || undefined,
+        stock_status: filters.inStockOnly ? 'instock' : undefined,
         dealer_only: showDealerOnly,
       });
       
@@ -349,6 +351,7 @@ const DealerDashboard: React.FC = () => {
                                   </span>
                                 )}
                               </div>
+                              <StockStatusLabel status={product.stock_status} />
                             </div>
                             <div className="flex space-x-2">
                               <Link href={`/products/${encodeURIComponent(product.slug)}`} className="flex-1">
@@ -416,6 +419,7 @@ const DealerDashboard: React.FC = () => {
                                         MKD {parseFloat(product.price).toLocaleString()}
                                       </span>
                                     )}
+                                    <StockStatusLabel status={product.stock_status} />
                                     {product.is_dealer_only && (
                                       <span className="bg-blue-500 text-white px-2 py-1 rounded text-xs font-bold">
                                         СОРАБОТНИК

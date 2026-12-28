@@ -53,6 +53,10 @@ export const useProducts = (options: UseProductsOptions = {}) => {
         params.search = currentFilters.search;
       }
 
+      if (currentFilters.inStockOnly) {
+        params.stock_status = 'instock';
+      }
+
       if (currentFilters.priceRange[0] > 0) {
         params.min_price = currentFilters.priceRange[0];
       }
